@@ -1095,7 +1095,7 @@ body.rol-usuario .solo-admin{display:none!important}
 <!-- APP PRINCIPAL -->
 <div id="app" style="display:none;flex-direction:column;height:100vh">
 <div class="topnav">
-  <div class="logo">&#9878; Collector <span style="font-size:9px;font-weight:400;opacity:.6;margin-left:3px" title="Versión del sistema">v14.33.1</span></div>
+  <div class="logo">&#9878; Collector <span style="font-size:9px;font-weight:400;opacity:.6;margin-left:3px" title="Versión del sistema">v14.34.1</span></div>
   <div id="fb-status" style="font-size:11px;margin-left:8px;opacity:.9"><span style="color:#f5c97a">&#9203; Conectando...</span></div>
   <div id="fecha-hoy" style="font-size:11px;margin-left:8px;opacity:.85;white-space:nowrap" title="Fecha de hoy"></div>
   <script>(function(){function f(){var d=new Date(),el=document.getElementById('fecha-hoy');if(!el)return;var dias=['dom','lun','mar','mi\u00e9','jue','vie','s\u00e1b'];el.textContent='\u00b7 '+dias[d.getDay()]+' '+String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear();}f();setInterval(f,60000);})();</script>
@@ -3224,12 +3224,85 @@ function renderConsultas(){
     <div class="tb active" onclick="setTabConsulta('contacto',this)">&#128222; Último contacto</div>
     
     <div class="tb" onclick="setTabConsulta('comercios',this)">&#127981; Comercios</div>
+    <div class="tb" onclick="setTabConsulta('cambios',this)">&#128256; Cambios de estado</div>
     <div class="tb" onclick="setTabConsulta('promesas',this)">&#129309; Promesas</div>
     <div class="tb" onclick="setTabConsulta('archivos',this)">&#128193; Archivos</div>
     <div class="tb" onclick="abrirSubdiario()" title="Subdiario de pagos">&#128209; Subdiario</div>
   </div>
   <div class="tabcontent" id="consultaContent"></div>`;
   renderConsultaContacto();
+}
+
+// ===================================================
+// CONSULTAS > CAMBIOS DE ESTADO (quienes pasaron de un estado a otro)
+// ===================================================
+var _cmb={de:'',a:'',solo:true,inc:false,usu:'',desde:'',hasta:'',ent:'',car:'',lista:[]};
+function _cmbN(s){ return String(s||'').trim().toLowerCase(); }
+async function renderCambiosEstado(){
+  var el=document.getElementById('consultaContent'); if(!el) return;
+  var est=(window.DB&&DB.estados)||['Pendiente','En acuerdo','Cancelado','Sin contacto'];
+  var hall=function(re){ return est.filter(function(e){ return re.test(e); })[0]||''; };
+  if(!_cmb.de) _cmb.de=hall(/debe\s*confirmar/i); if(!_cmb.a) _cmb.a=hall(/re\s*llamar/i);
+  var opt=function(sel){ return '<option value="">(elegir)</option>'+est.map(function(e){ return '<option'+(e===sel?' selected':'')+'>'+_escU(e)+'</option>'; }).join(''); };
+  var st='padding:6px 9px;border:1px solid #ddd;border-radius:7px;font-size:12px';
+  el.innerHTML='<div class="card"><div class="card-title">Cambios de estado</div>'+
+    '<div style="font-size:12px;color:#666;margin-bottom:10px">Clientes que pasaron de un estado a otro, según los trámites donde se cambió el estado.</div>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">'+
+      '<span style="font-size:12px">Pasaron de</span><select id="cmb-de" style="'+st+'">'+opt(_cmb.de)+'</select>'+
+      '<span style="font-size:12px">a</span><select id="cmb-a" style="'+st+'">'+opt(_cmb.a)+'</select>'+
+      '<span style="font-size:12px;margin-left:6px">Entre</span><input type="date" id="cmb-d" value="'+_cmb.desde+'" style="'+st+'"><span style="font-size:12px">y</span><input type="date" id="cmb-h" value="'+_cmb.hasta+'" style="'+st+'">'+
+    '</div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><span style="font-size:12px">Entidad</span><select id="cmb-ent" style="'+st+'"><option value="">Todas</option>'+(DB.entidades||[]).map(function(e){ return '<option'+(e===_cmb.ent?' selected':'')+'>'+_escU(e)+'</option>'; }).join('')+'</select>'+
+      '<span style="font-size:12px">Cartera</span><select id="cmb-car" style="'+st+'"><option value="">Todas</option>'+(DB.carteras||[]).map(function(e){ return '<option'+(e===_cmb.car?' selected':'')+'>'+_escU(e)+'</option>'; }).join('')+'</select></div>'+
+    '<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:12px">'+
+      '<label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="cmb-solo"'+(_cmb.solo?' checked':'')+'> Solo los que siguen hoy en el estado final</label>'+
+      '<label style="display:flex;gap:5px;align-items:center" title="Cuando el cliente tenía el estado inicial desde la carga y no figura en ningún trámite anterior"><input type="checkbox" id="cmb-inc"'+(_cmb.inc?' checked':'')+'> Incluir primer cambio sin estado anterior registrado</label>'+
+      '<button class="btn btn-dark btn-sm" onclick="cmbBuscar()">Buscar</button><button class="btn btn-outline btn-sm" onclick="cmbExcel()">&#128229; Exportar a Excel</button></div>'+
+    '<div id="cmb-res" style="font-size:13px;color:#888">Cargando clientes…</div></div>';
+  try{ if(!window._todosClientesCache && typeof window.obtenerTodosClientes==='function') await window.obtenerTodosClientes(); }catch(e){}
+  cmbBuscar();
+}
+function cmbBuscar(){
+  var g=function(id){ var e=document.getElementById(id); return e; };
+  if(!g('cmb-de')) return;
+  _cmb.de=g('cmb-de').value; _cmb.a=g('cmb-a').value; _cmb.solo=g('cmb-solo').checked; _cmb.inc=g('cmb-inc').checked; _cmb.desde=g('cmb-d').value; _cmb.hasta=g('cmb-h').value; _cmb.ent=g('cmb-ent').value; _cmb.car=g('cmb-car').value;
+  var res=g('cmb-res');
+  if(!_cmb.de||!_cmb.a){ res.textContent='Elegí el estado de origen y el de destino.'; return; }
+  var de=_cmbN(_cmb.de), a=_cmbN(_cmb.a), P=_advPerm(), lista=[];
+  var d0=_cmb.desde?new Date(_cmb.desde+'T00:00:00'):null, d1=_cmb.hasta?new Date(_cmb.hasta+'T23:59:59'):null;
+  (window._todosClientesCache||DB.clientes).forEach(function(c){
+    if(!_advClienteOk(P,c)) return;
+    if(_cmb.ent && !((c.creditos||[]).some(function(x){ return x.entidad===_cmb.ent; })||c.entidad===_cmb.ent)) return;
+    if(_cmb.car && !((c.creditos||[]).some(function(x){ return x.cartera===_cmb.car; })||c.cartera===_cmb.car)) return;
+    var seq=(c.tramites||[]).filter(function(t){ return t.estadoCambio; }), hit=-1, origen=true;
+    for(var k=seq.length-1;k>=0;k--){
+      if(_cmbN(seq[k].estadoCambio)!==a) continue;
+      if(k>0 && _cmbN(seq[k-1].estadoCambio)===de){ hit=k; break; }
+      if(k===0 && _cmb.inc){ hit=k; origen=false; break; }
+    }
+    if(hit<0) return;
+    if(_cmb.solo && !(hit===seq.length-1 && _cmbN(c.estado)===a)) return;
+    var t=seq[hit], f=parseFechaFlex(String(t.fechaHora||'').split(' ')[0]);
+    if(d0&&(!f||f<d0)) return; if(d1&&(!f||f>d1)) return;
+    lista.push({c:c,t:t,f:f,origen:origen});
+  });
+  lista.sort(function(x,y){ return (y.f?y.f.getTime():0)-(x.f?x.f.getTime():0); });
+  _cmb.lista=lista;
+  if(!lista.length){ res.innerHTML='<span style="color:#999">No hay clientes que cumplan ese cambio de estado.</span>'; return; }
+  res.innerHTML='<div style="margin-bottom:8px;color:#333"><b>'+lista.length+'</b> cliente'+(lista.length===1?'':'s')+'</div><div style="overflow:auto"><table class="tbl" style="width:100%;font-size:12px"><thead><tr><th>Cliente</th><th>DNI</th><th>Fecha del cambio</th><th>Usuario</th><th>Estado actual</th><th>Detalle del trámite</th></tr></thead><tbody>'+
+    lista.slice(0,1000).map(function(r){ return '<tr><td style="font-weight:600"><a href="#" data-id="'+_escU(r.c.id)+'" onclick="cmbFicha(this.dataset.id);return false" style="color:#1a3a6b">'+_escU(r.c.nombre||'')+'</a></td><td>'+_escU(r.c.dni||'')+'</td><td style="white-space:nowrap">'+_escU(String(r.t.fechaHora||''))+(r.origen?'':' <span title="El estado anterior no está registrado" style="color:#b45309">*</span>')+'</td><td>'+_escU(window.nombreUsuario?window.nombreUsuario(r.t.user):(r.t.user||''))+'</td><td>'+_escU(r.c.estado||'')+'</td><td>'+_escU(r.t.nota||'')+'</td></tr>'; }).join('')+
+    '</tbody></table></div>'+(lista.length>1000?'<div style="font-size:11px;color:#888;margin-top:6px">Se muestran 1000; el Excel trae todos.</div>':'')+(lista.some(function(r){return !r.origen;})?'<div style="font-size:11px;color:#b45309;margin-top:6px">* El estado anterior no quedó registrado en un trámite.</div>':'');
+}
+function cmbFicha(id){
+  var b=document.querySelector('.mb[onclick*="\'admin\'"]'); if(b) setMod('admin',b);
+  selCliente(id); setTabAdmin('datos');
+}
+function cmbExcel(){
+  if(typeof XLSX==='undefined'||!_cmb.lista.length){ alert('No hay datos para exportar.'); return; }
+  var filas=[['Cliente','DNI','Estado anterior','Estado nuevo','Fecha del cambio','Usuario','Estado actual','Detalle del trámite']];
+  _cmb.lista.forEach(function(r){ filas.push([r.c.nombre||'',r.c.dni||'',r.origen?_cmb.de:'(no registrado)',_cmb.a,String(r.t.fechaHora||''),window.nombreUsuario?window.nombreUsuario(r.t.user):(r.t.user||''),r.c.estado||'',r.t.nota||'']); });
+  var ws=XLSX.utils.aoa_to_sheet(filas); ws['!cols']=[{wch:32},{wch:12},{wch:18},{wch:16},{wch:18},{wch:18},{wch:16},{wch:50}];
+  var wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Cambios de estado');
+  XLSX.writeFile(wb,'cambios_de_estado.xlsx');
 }
 
 function setTabConsulta(tab, el){
@@ -3239,6 +3312,7 @@ function setTabConsulta(tab, el){
   _consTab=(tab==='promesas'||tab==='archivos')?tab:'';
   if(tab!=='promesas' && window.promesasDetener) window.promesasDetener();
   if(tab==='contacto') renderConsultaContacto();
+  else if(tab==='cambios') renderCambiosEstado();
   else if(tab==='promesas') renderPromesas();
   else if(tab==='archivos') renderArchivos();
   else renderComerciosConsulta();
