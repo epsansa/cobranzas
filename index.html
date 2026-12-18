@@ -1095,7 +1095,7 @@ body.rol-usuario .solo-admin{display:none!important}
 <!-- APP PRINCIPAL -->
 <div id="app" style="display:none;flex-direction:column;height:100vh">
 <div class="topnav">
-  <div class="logo">&#9878; Collector <span style="font-size:9px;font-weight:400;opacity:.6;margin-left:3px" title="Versión del sistema">v14.34.1</span></div>
+  <div class="logo">&#9878; Collector <span style="font-size:9px;font-weight:400;opacity:.6;margin-left:3px" title="Versión del sistema">v14.35.0</span></div>
   <div id="fb-status" style="font-size:11px;margin-left:8px;opacity:.9"><span style="color:#f5c97a">&#9203; Conectando...</span></div>
   <div id="fecha-hoy" style="font-size:11px;margin-left:8px;opacity:.85;white-space:nowrap" title="Fecha de hoy"></div>
   <script>(function(){function f(){var d=new Date(),el=document.getElementById('fecha-hoy');if(!el)return;var dias=['dom','lun','mar','mi\u00e9','jue','vie','s\u00e1b'];el.textContent='\u00b7 '+dias[d.getDay()]+' '+String(d.getDate()).padStart(2,'0')+'/'+String(d.getMonth()+1).padStart(2,'0')+'/'+d.getFullYear();}f();setInterval(f,60000);})();</script>
@@ -3461,6 +3461,151 @@ function renderConsultaContacto(){
 // ===================================================
 // HERRAMIENTAS
 // ===================================================
+// ===================================================
+// HERRAMIENTAS > DEVOLUCION A ENTIDAD
+// 1) Subir un Excel (nombre, DNI, credito) y bajar otro con el estado en el sistema.
+// 2) Subir el listado depurado y devolver a la entidad: estado "Cuenta dada de baja" + tramite con la fecha.
+// ===================================================
+var DEV_ESTADO='Cuenta dada de baja';
+var _dev={filas:null,aplicar:null,hdr:null,nombreArchivo:''};
+function _devNorm(s){ return String(s==null?'':s).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Z0-9 ]/g,' ').replace(/\s+/g,' ').trim(); }
+function _devDigitos(v){
+  if(v==null||v==='') return '';
+  var s=(typeof v==='number')?String(Math.round(v)):String(v).trim().replace(/[.,]0+$/,'');
+  return s.replace(/\D/g,'').replace(/^0+/,'');
+}
+function renderDevolucion(){
+  var el=document.getElementById('herrContent'); if(!el) return;
+  var st='display:block;padding:14px 18px;border:2px dashed #ccc;border-radius:8px;cursor:pointer;font-size:13px;color:#777;text-align:center';
+  el.innerHTML=
+  '<div class="card"><div class="card-hdr"><div class="card-title">&#8617;&#65039; Devoluci\u00f3n a entidad</div></div>'+
+  '<p style="font-size:12px;color:#666;margin:0 0 4px">El Excel debe tener una fila de t\u00edtulos con las columnas <strong>Nombre</strong>, <strong>DNI</strong> y <strong>Cr\u00e9dito</strong> (el n\u00famero de cr\u00e9dito). Puede tener otras columnas.</p></div>'+
+  '<div class="card"><div class="card-title" style="margin-bottom:6px">1. Consultar el estado en el sistema</div>'+
+    '<p style="font-size:12px;color:#666;margin:0 0 10px">Sub\u00ed tu listado y te genero otro Excel con el estado de cada cliente, la entidad y la cartera del cr\u00e9dito.</p>'+
+    '<label style="'+st+'">&#128194; Eleg\u00ed el Excel del listado<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="devConsultar(this.files[0]);this.value=\'\'"></label><div id="dev-r1" style="margin-top:12px"></div></div>'+
+  '<div class="card"><div class="card-title" style="margin-bottom:6px">2. Devolver a la entidad el listado depurado</div>'+
+    '<p style="font-size:12px;color:#666;margin:0 0 10px">Cada cr\u00e9dito del listado queda marcado como devuelto, el cliente pasa a <strong>'+DEV_ESTADO+'</strong> (si ya no tiene otros cr\u00e9ditos activos) y se agrega un tr\u00e1mite que dice \u201cSe devolvi\u00f3 a entidad\u201d con la fecha.</p>'+
+    '<div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;font-size:12px">Fecha de devoluci\u00f3n <input type="date" id="dev-fecha" value="'+_pmHoy()+'" style="padding:6px 9px;border:1px solid #ddd;border-radius:7px;font-size:12px"></div>'+
+    '<label style="'+st+'">&#128194; Eleg\u00ed el listado depurado<input type="file" accept=".xlsx,.xls,.csv" style="display:none" onchange="devPrevia(this.files[0]);this.value=\'\'"></label><div id="dev-r2" style="margin-top:12px"></div></div>';
+}
+async function _devLeer(file){
+  if(typeof XLSX==='undefined') throw new Error('No se pudo cargar el lector de Excel. Recarg\u00e1 la p\u00e1gina.');
+  var wb=XLSX.read(await file.arrayBuffer(),{type:'array'});
+  var ws=wb.Sheets[wb.SheetNames[0]];
+  return XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:''});
+}
+// Detecta la fila de titulos y las columnas; devuelve {hi,cNom,cDni,cCre,filas:[{n,dni,cred,orig}]}
+function _devParsear(aoa){
+  var hi=-1,cNom=-1,cDni=-1,cCre=-1;
+  for(var i=0;i<Math.min(aoa.length,40);i++){
+    var n=aoa[i].map(_devNorm), d=n.findIndex(function(x){ return x==='DNI'||x==='DOCUMENTO'||x==='NRO DOCUMENTO'||x==='NRO DNI'||x==='N DNI'||x==='D N I'; });
+    if(d>=0){ hi=i; cDni=d;
+      cNom=n.findIndex(function(x){ return /^(NOMBRE|CLIENTE|APELLIDO|TITULAR)/.test(x)||x.indexOf('APELLIDO Y NOMBRE')===0; });
+      cCre=n.findIndex(function(x){ return /CREDITO|OPERACION|CONTRATO|PRESTAMO|NRO OP/.test(x); });
+      break; }
+  }
+  if(hi<0) throw new Error('No encontr\u00e9 la fila de t\u00edtulos. El archivo necesita una columna llamada DNI (y otras llamadas Nombre y Cr\u00e9dito).');
+  var filas=[];
+  for(var r=hi+1;r<aoa.length;r++){
+    var f=aoa[r]; if(!f.some(function(x){return String(x).trim()!=='';})) continue;
+    filas.push({n:cNom>=0?String(f[cNom]).trim():'',dni:_devDigitos(f[cDni]),cred:cCre>=0?_devDigitos(f[cCre]):'',orig:f});
+  }
+  return {hi:hi,hdr:aoa[hi],cNom:cNom,cDni:cDni,cCre:cCre,filas:filas};
+}
+// Cruza cada fila con el sistema
+function _devCruzar(P){
+  var uni=window._todosClientesCache||DB.clientes, porDni={};
+  uni.forEach(function(c){ var k=_devDigitos(c.dni); if(!k) return; (porDni[k]||(porDni[k]=[])).push(c); });
+  P.filas.forEach(function(f){
+    f.cli=null; f.ci=-1; f.estadoRes='';
+    var cs=porDni[f.dni]||[];
+    if(!f.dni){ f.estadoRes='Sin DNI'; return; }
+    if(!cs.length){ f.estadoRes='No encontrado'; return; }
+    if(f.cred){
+      for(var a=0;a<cs.length&&!f.cli;a++){
+        var cr=cs[a].creditos||[];
+        for(var b=0;b<cr.length;b++){ if(_devDigitos(cr[b].num)===f.cred){ f.cli=cs[a]; f.ci=b; break; } }
+      }
+      if(f.cli){ f.estadoRes='Encontrado'; return; }
+      f.cli=cs[0]; f.estadoRes='DNI encontrado, cr\u00e9dito no'; return;
+    }
+    f.cli=cs[0]; f.estadoRes='Sin cr\u00e9dito en el archivo';
+  });
+  return P;
+}
+async function _devCargarUniverso(){
+  try{ if(!window._todosClientesCache && typeof window.obtenerTodosClientes==='function') await window.obtenerTodosClientes(); }catch(e){}
+}
+async function devConsultar(file){
+  if(!file) return; var el=document.getElementById('dev-r1'); el.innerHTML='<span style="color:#2557a7;font-size:12px">Leyendo y cruzando con el sistema\u2026</span>';
+  try{
+    var P=_devParsear(await _devLeer(file)); await _devCargarUniverso(); _devCruzar(P); _dev.filas=P; _dev.nombreArchivo=file.name;
+    var cuenta={}; P.filas.forEach(function(f){ cuenta[f.estadoRes]=(cuenta[f.estadoRes]||0)+1; });
+    var porEstado={}; P.filas.forEach(function(f){ if(f.cli){ var e=f.cli.estado||'Pendiente'; porEstado[e]=(porEstado[e]||0)+1; } });
+    el.innerHTML='<div style="font-size:13px;margin-bottom:8px"><b>'+P.filas.length+'</b> filas le\u00eddas. '+Object.keys(cuenta).map(function(k){ return k+': <b>'+cuenta[k]+'</b>'; }).join(' \u00b7 ')+'</div>'+
+      '<div style="font-size:12px;color:#555;margin-bottom:10px">Estados en el sistema: '+(Object.keys(porEstado).length?Object.keys(porEstado).sort().map(function(k){ return _escU(k)+' <b>'+porEstado[k]+'</b>'; }).join(' \u00b7 '):'\u2014')+'</div>'+
+      '<button class="btn btn-dark" onclick="devDescargar()">&#128229; Descargar Excel con el estado</button>';
+  }catch(err){ el.innerHTML='<span style="color:#c0392b;font-size:13px">'+_escU(err.message||err)+'</span>'; }
+}
+function devDescargar(){
+  var P=_dev.filas; if(!P) return;
+  var extra=['Estado en sistema','Cliente en sistema','Entidad','Cartera','Resultado','Otros cr\u00e9ditos del cliente'];
+  var out=[P.hdr.map(function(x){return x;}).concat(extra)];
+  P.filas.forEach(function(f){
+    var c=f.cli, cr=(c&&f.ci>=0)?c.creditos[f.ci]:null;
+    var otros=c?((c.creditos||[]).length-(cr?1:0)):'';
+    out.push(f.orig.concat([c?(c.estado||'Pendiente'):'',c?(c.nombre||''):'',cr?(cr.entidad||c.entidad||''):'',cr?(cr.cartera||c.cartera||''):'',f.estadoRes,otros]));
+  });
+  var ws=XLSX.utils.aoa_to_sheet(out), wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'Estados');
+  XLSX.writeFile(wb,'estado_en_sistema_'+_pmHoy()+'.xlsx');
+}
+async function devPrevia(file){
+  if(!file) return; var el=document.getElementById('dev-r2'); el.innerHTML='<span style="color:#2557a7;font-size:12px">Leyendo y cruzando con el sistema\u2026</span>'; _dev.aplicar=null;
+  try{
+    var P=_devParsear(await _devLeer(file)); await _devCargarUniverso(); _devCruzar(P);
+    var vistos={}, aDevolver=[], yaDev=[], noOk=[];
+    P.filas.forEach(function(f){
+      if(f.estadoRes!=='Encontrado'){ noOk.push(f); return; }
+      var k=f.cli.id+'|'+f.ci; if(vistos[k]) return; vistos[k]=1;
+      if(f.cli.creditos[f.ci].devuelto) yaDev.push(f); else aDevolver.push(f);
+    });
+    _dev.aplicar=aDevolver;
+    var tab=function(l){ return '<div style="max-height:260px;overflow:auto;border:1px solid #e1e6ef;border-radius:8px;margin-top:6px"><table class="tbl" style="width:100%;font-size:12px"><thead><tr><th>Cliente</th><th>DNI</th><th>Cr\u00e9dito</th><th>Entidad</th><th>Estado actual</th></tr></thead><tbody>'+
+      l.slice(0,300).map(function(f){ var cr=f.cli.creditos[f.ci]||{}; return '<tr><td>'+_escU(f.cli.nombre||f.n)+'</td><td>'+_escU(f.cli.dni||'')+'</td><td>'+_escU(cr.num||f.cred)+'</td><td>'+_escU(cr.entidad||f.cli.entidad||'')+'</td><td>'+_escU(f.cli.estado||'Pendiente')+'</td></tr>'; }).join('')+'</tbody></table></div>'+(l.length>300?'<div style="font-size:11px;color:#888">Se muestran 300 de '+l.length+'.</div>':''); };
+    var h='<div style="font-size:13px;margin-bottom:8px"><b style="color:#1a7a3d">'+aDevolver.length+'</b> cr\u00e9ditos para devolver'+(yaDev.length?' \u00b7 <b>'+yaDev.length+'</b> ya figuran devueltos (se saltean)':'')+(noOk.length?' \u00b7 <b style="color:#b45309">'+noOk.length+'</b> filas que no se pueden aplicar':'')+'</div>';
+    if(aDevolver.length) h+=tab(aDevolver);
+    if(noOk.length){ var c={}; noOk.forEach(function(f){ c[f.estadoRes]=(c[f.estadoRes]||0)+1; }); h+='<div style="font-size:12px;color:#b45309;margin-top:8px">No se aplican: '+Object.keys(c).map(function(k){ return _escU(k)+' ('+c[k]+')'; }).join(', ')+'. Revis\u00e1 esas filas con el Excel del paso 1.</div>'; }
+    h+=aDevolver.length?'<button class="btn btn-red" style="margin-top:12px" onclick="devAplicar()">Devolver a entidad ('+aDevolver.length+')</button>':'';
+    el.innerHTML=h;
+  }catch(err){ el.innerHTML='<span style="color:#c0392b;font-size:13px">'+_escU(err.message||err)+'</span>'; }
+}
+function devAplicar(){
+  if(!window.soloAdmin()) return;
+  var L=_dev.aplicar; if(!L||!L.length) return;
+  var fIso=(document.getElementById('dev-fecha')||{}).value||_pmHoy();
+  if(!confirm('Se van a devolver a la entidad '+L.length+' cr\u00e9ditos con fecha '+fmtDMA(fIso)+'.\n\nLos clientes pasan a \u201c'+DEV_ESTADO+'\u201d (si no les quedan otros cr\u00e9ditos activos) y se agrega un tr\u00e1mite.\n\n\u00bfConfirmar?')) return;
+  if(DB.estados.indexOf(DEV_ESTADO)<0) DB.estados.push(DEV_ESTADO);
+  var grupos={}, orden=[];
+  L.forEach(function(f){ var id=f.cli.id; if(!grupos[id]){ grupos[id]={c:f.cli,idx:[]}; orden.push(id); } grupos[id].idx.push(f.ci); });
+  var now=new Date(), fh=fmtDMA(fIso)+' '+now.toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}), mods=[], bajas=0;
+  orden.forEach(function(id){
+    var g=grupos[id], c=g.c, det=[];
+    g.idx.forEach(function(i){ var cr=c.creditos[i]; cr.devuelto={fecha:fIso,user:(window._fbUserEmail||'')}; det.push((cr.producto?cr.producto+' ':'')+'N\u00b0 '+(cr.num||'s/n')+(cr.entidad?' ('+cr.entidad+')':'')); });
+    var todos=(c.creditos||[]).every(function(x){ return x.devuelto; });
+    if(!c.tramites) c.tramites=[];
+    c.tramites.push({tipo:'Otro',fechaHora:fh,nota:'Se devolvi\u00f3 a entidad el '+fmtDMA(fIso)+'. '+(det.length>1?'Cr\u00e9ditos: ':'Cr\u00e9dito: ')+det.join('; ')+(todos?'':'. El cliente conserva otros cr\u00e9ditos activos; el estado no se modific\u00f3.'),tel:null,estadoCambio:todos?DEV_ESTADO:null,user:(window._fbUserEmail||'')});
+    if(todos){ c.estado=DEV_ESTADO; bajas++; }
+    mods.push(c);
+  });
+  var el=document.getElementById('dev-r2'); el.innerHTML='<div data-progreso style="color:#2557a7;font-size:12px">&#128190; Guardando '+mods.length+' clientes en la nube\u2026</div>';
+  function fin(){ if(typeof renderLista==='function') renderLista(); el.innerHTML='<div class="card" style="border-left:4px solid #27500A"><div class="card-title" style="color:#27500A;margin-bottom:6px">&#10003; Devoluci\u00f3n registrada</div><p style="font-size:13px;color:#555;margin:0"><b>'+L.length+'</b> cr\u00e9ditos devueltos en <b>'+mods.length+'</b> clientes. <b>'+bajas+'</b> pasaron a \u201c'+DEV_ESTADO+'\u201d.'+(mods.length-bajas?' <b>'+(mods.length-bajas)+'</b> conservan otros cr\u00e9ditos activos y mantienen su estado.':'')+'</p></div>'; _dev.aplicar=null; }
+  (function intentar(n){
+    if(typeof window.saveMuchos==='function'){ window.saveMuchos(mods,true).then(function(ok){ if(ok===false){ el.innerHTML='<span style="color:#c0392b">No se pudo guardar (solo el administrador puede hacerlo).</span>'; } else fin(); }); }
+    else if(n>0){ setTimeout(function(){ intentar(n-1); },1000); }
+    else { saveDB(); fin(); }
+  })(5);
+}
+
 function renderHerramientas(){
   document.getElementById('mainArea').innerHTML=`
   <div class="tabbar" id="herrTabbar">
@@ -3473,6 +3618,7 @@ function renderHerramientas(){
     <div class="tb" onclick="setTabHerr('usuarios',this)">&#128101; Usuarios</div>
     <div class="tb" onclick="setTabHerr('actividad',this)">&#128202; Actividad</div>
     <div class="tb" onclick="setTabHerr('plantillas',this)">&#128172; Plantillas y pago</div>
+    <div class="tb" onclick="setTabHerr('devolucion',this)">&#8617;&#65039; Devoluci&#243;n a entidad</div>
   </div>
   <div class="tabcontent" id="herrContent"></div>`;
   renderImportar();
@@ -3489,6 +3635,7 @@ function setTabHerr(tab,el){
   else if(tab==='usuarios') renderUsuarios();
   else if(tab==='actividad') renderActividad();
   else if(tab==='plantillas') renderPlantillasAdmin();
+  else if(tab==='devolucion') renderDevolucion();
   else if(tab==='duplicados') renderLimpiarDuplicados();
   else if(tab==='mantenimiento'){
     if(!window._todosClientesCache && typeof window.obtenerTodosClientes==='function'){
@@ -6508,7 +6655,7 @@ async function pmImportarConfirmar(){
  'hacerBackup','restaurarBackup','importarArchivo','confirmarImport','confirmarReemplazar',
  'ejecutarLimpiezaDuplicados','aplicarImportTelTramites','procesarArchivoTelTramites',
  'ejecutarRenombradoCarteras','ejecutarCompletarFechasObs',
- 'punConfig','cuotaEditarPun','honAbrir','honGuardar','honAgregar','honRestaurar','pmPago','pmPagoGuardar','pmCaida','pmEliminar','pmEditar','pmImportarLeer','pmImportarConfirmar','archSubirUI','archReemplazar','archReemplazarUI','archCompartir','archRenombrar','archEliminar','tplGuardarPago','tplQuitarPagoEnt','tplGuardar','tplNueva','tplEliminar','tplRestaurar','backupElegirCarpeta','compEliminar'
+ 'devAplicar','devConsultar','devPrevia','punConfig','cuotaEditarPun','honAbrir','honGuardar','honAgregar','honRestaurar','pmPago','pmPagoGuardar','pmCaida','pmEliminar','pmEditar','pmImportarLeer','pmImportarConfirmar','archSubirUI','archReemplazar','archReemplazarUI','archCompartir','archRenombrar','archEliminar','tplGuardarPago','tplQuitarPagoEnt','tplGuardar','tplNueva','tplEliminar','tplRestaurar','backupElegirCarpeta','compEliminar'
 ].forEach(function(n){
   var f=window[n];
   if(typeof f!=='function') return;
